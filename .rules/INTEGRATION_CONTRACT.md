@@ -83,6 +83,28 @@ The SDK already owns signature verification. The entry point here adapts the fra
 object to it and dispatches the result through whatever the framework's idiomatic notification
 mechanism is. It contains no cryptography.
 
+**Answer the registration handshake on the same route.** mailkube keeps an endpoint URL only after
+`GET <url>?hub.mode=subscribe&hub.challenge=<token>` answers `200` with the token as the body, and
+it follows no redirect. So the entry point accepts `GET` beside `POST`:
+
+- When `hub.mode` is `subscribe` and `hub.challenge` is 1 to 256 characters, answer `200` with the
+  challenge as `text/plain`. Anything else gets `400`.
+- **Answer it with no signing secret configured.** mailkube shows the secret only after
+  registration succeeds, so the handshake comes first. Read the secret on `POST` alone.
+- The handshake belongs to the package. A user mounts the entry point as shipped and registers the
+  URL; nobody writes a handler of their own to get past the probe.
+
+**Keep the route open to an unauthenticated caller.** Exempt it from every framework protection that
+redirects or challenges a request carrying no session: a CSRF check, a login requirement, an
+authentication filter. A delivery carries no session and mailkube follows no redirect, so a
+protected route refuses the probe and every delivery after it. The signature is the authentication.
+Pin both rules with tests: the handshake answered with no secret set, and a delivery accepted with
+the framework's protection enabled.
+
+When a framework offers a webhook base class of its own, check it against both rules before
+building on it. A base that only accepts `POST`, or that adds an authentication scheme mailkube
+cannot satisfy, is a deviation to record, never a reason to drop the handshake.
+
 ## Flavour
 
 **An integration inherits the flavour of the framework's extension point, not of the SDK it wraps.**
