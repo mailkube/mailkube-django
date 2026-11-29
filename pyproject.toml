@@ -30,7 +30,10 @@ classifiers = [
 ]
 dependencies = [
     "django>=5.2",
-    "mailkube>=1.5.0",
+    # 1.7.2 is the first SDK release that models email.complained, which the Anymail tracking
+    # view maps to COMPLAINED. It also lifts 1.5.0's required userAgent/ipAddress on opens and
+    # clicks (relaxed in 1.6.0), which made every open and click from a default domain a 400.
+    "mailkube>=1.7.2",
 ]
 
 # django-anymail is an EXTRA, never a runtime dependency. The standalone backend must keep
@@ -121,10 +124,10 @@ plugins = ["mypy_django_plugin.main"]
 django_settings_module = "settings"
 
 # django-anymail ships no type information, so its base classes are Any and strict mode's
-# disallow_subclassing_any would reject the ESP backend. Scoped to the one module that
-# subclasses them rather than relaxed globally.
+# disallow_subclassing_any would reject the ESP backend and the tracking view. Scoped to the
+# two modules that subclass them rather than relaxed globally.
 [[tool.mypy.overrides]]
-module = "mailkube_django.anymail_backend"
+module = ["mailkube_django.anymail_backend", "mailkube_django.anymail_webhooks"]
 disallow_subclassing_any = false
 
 # ── Tests & coverage (90% line + branch, enforced) ────────────────────────────

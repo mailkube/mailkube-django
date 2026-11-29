@@ -22,6 +22,7 @@ Two backends ship in one distribution. Pick one with `EMAIL_BACKEND`.
 | Attachments, cc/bcc, reply-to, custom headers | yes | yes |
 | Tags, scheduled send, templates, `esp_extra` | | yes |
 | `pre_send` / `post_send` signals, `anymail_status` | | yes |
+| Delivery and tracking events on Anymail's `tracking` signal | | yes |
 | Portable across ESPs | | yes |
 
 Choose the standalone backend if you just want Django mail to go through mailkube. Choose
@@ -111,6 +112,76 @@ Signatures are verified by the SDK over the raw request body before the signal f
 version does not know arrives as `UnknownEvent` with its raw `data` intact, so a new
 platform event never breaks a receiver. A delivery whose signature does not check out, or
 whose body is not a readable event, gets a `400` and no signal.
+
+The view also answers mailkube's registration probe. When you add the URL, mailkube calls
+`GET <url>?hub.mode=subscribe&hub.challenge=<token>` and keeps the URL once the view echoes the
+token. The probe works before `MAILKUBE_WEBHOOK_SECRET` is set, since mailkube shows the secret
+only after registration. Register the URL exactly as routed, trailing slash included, because
+mailkube follows no redirects.
+
+## Anymail tracking
+
+With the Anymail backend, route mailkube's webhooks to the tracking view and receive them on
+Anymail's `tracking` signal, as for any other ESP.
+
+```python
+# urls.py
+from mailkube_django.anymail_webhooks import MailkubeTrackingWebhookView
+
+urlpatterns = [
+    path("anymail/mailkube/tracking/", MailkubeTrackingWebhookView.as_view(), name="mailkube_tracking_webhook"),
+]
+```
+
+```python
+# settings.py
+MAILKUBE_WEBHOOK_SECRET = "whsec_..."  # or ANYMAIL = {"MAILKUBE_WEBHOOK_SECRET": "whsec_..."}
+```
+
+Deploy, then register `https://<your host>/anymail/mailkube/tracking/` as a webhook endpoint. The
+view answers the registration probe the same way `WebhookView` does, and checks the signature of
+every delivery after that.
+
+```python
+from anymail.signals import tracking
+from django.dispatch import receiver
+
+
+@receiver(tracking)
+def handle(sender, event, esp_name, **kwargs):
+    if esp_name == "Mailkube" and event.event_type == "complained":
+        stop_mailing(event.recipient)
+```
+
+`event.message_id` is the id `anymail_status` reported for the message at send time, so a
+receiver can find the message each event is about.
+
+| mailkube event | `event_type` | `recipient` | Also set |
+|---|---|---|---|
+| `email.scheduled` | `queued` | | |
+| `email.sent` | `sent` | yes | |
+| `email.delivered` | `delivered` | yes | |
+| `email.delivery_delayed` | `deferred` | yes | `mta_response` |
+| `email.bounced` | `bounced` | yes | `reject_reason="bounced"`, `mta_response` |
+| `email.suppressed` | `rejected`, one event per address | yes | `reject_reason="blocked"` |
+| `email.failed` | `failed` | | `description` |
+| `email.opened` | `opened` | | `user_agent` |
+| `email.clicked` | `clicked` | | `click_url`, `user_agent` |
+| `email.complained` | `complained` | yes | |
+| another type that names a message | `unknown` | | |
+
+Every event also carries `timestamp` (when mailkube recorded the event), `event_id` (the
+delivery's `X-Webhook-Id`, which stays the same across retries, with `:<address>` appended for
+each address of a suppression), `tags` (the message's tag names) and `esp_event` (the whole
+payload as JSON).
+
+`domain.status` and `webhook.status` describe your account rather than a message, so the
+tracking view acknowledges them without sending a signal. To receive them, register a second
+endpoint routed to `WebhookView` and listen on `webhook_received`.
+
+The view authenticates deliveries by their signature alone. Anymail's shared `WEBHOOK_SECRET`
+basic-auth setting does not apply to it, and mailkube refuses endpoint URLs that carry
+credentials, so register the URL without any.
 
 ## Checks
 

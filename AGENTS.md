@@ -14,7 +14,7 @@ Load the relevant rule file from `.rules/` based on the task.
 |---|---|
 | `.rules/SOLID_DRY_KISS.md` | Writing or changing any code — the enforced engineering standards (SOLID, DRY, KISS, coverage, docs) and how to run each gate locally. |
 | `.rules/INTEGRATION_CONTRACT.md` | Touching the adapter, the payload mapping, the settings surface, the webhook entry point or the startup checks: the decisions every mailkube framework integration implements identically, whatever the framework. Shared verbatim across every integration; changes are made centrally. |
-| `.rules/DJANGO_INTEGRATION.md` | The same tasks, for the **Django realization**: the two-backend contract, `AnymailBaseBackend` vs `AnymailRequestsBackend`, the file map, and the Django-specific deviations. |
+| `.rules/DJANGO_INTEGRATION.md` | The same tasks, for the **Django realization**: the two-backend contract, `AnymailBaseBackend` vs `AnymailRequestsBackend`, the Anymail tracking view and its deviations, the file map, and the Django-specific deviations. |
 | `.rules/SDK_CONTRACT.md` | Understanding what the API guarantees: config, errors, pagination, webhooks. This package adapts that contract; it never re-implements it. Shared verbatim across every SDK; changes are made centrally. |
 | `.rules/RELEASE.md` | Touching `release.yml`, `[tool.semantic_release]`, versioning, or the PyPI OIDC publish flow. |
 | `.rules/CI_GATES.md` | Adding, removing or weakening a CI job, or when a release fails after the tag was already pushed: why the publish-readiness, dependency-floor, example-compilation and release-permission gates exist. Shared verbatim across every mailkube repo; changes are made centrally. |
@@ -29,7 +29,7 @@ Load the relevant rule file from `.rules/` based on the task.
 - **Max cyclomatic complexity 10** (ruff `C901`) — split, don't waive.
 - **Every public module/class/function has a docstring** (ruff `D`, google convention).
 - **No duplication** — the `jscpd` gate blocks at > 1% duplicated code; extract shared logic.
-- **`django-anymail` is an extra, never a runtime dependency**, and `backends.py` must never import it.
+- **`django-anymail` is an extra, never a runtime dependency**, and only the `anymail_*` modules may import it.
 - **The wire format lives in the SDK**, not here. Both backends call the same SDK verb.
 - **The version is never a literal** — `_version.py` reads it from the installed distribution metadata.
 - **No models, no migrations.** This package holds no persistent state.

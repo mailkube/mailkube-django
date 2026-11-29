@@ -23,6 +23,9 @@ Then receive events::
 ``event`` is a typed :class:`~mailkube.WebhookEvent`. An event type the installed SDK does
 not recognize arrives as :class:`~mailkube.UnknownEvent` rather than raising, so a new
 platform event never breaks a receiver.
+
+The view also answers Mailkube's registration handshake (a ``GET`` echoing ``hub.challenge``),
+so the URL can be registered as it stands. See :class:`~mailkube_django._webhook.MailkubeChallengeMixin`.
 """
 
 from __future__ import annotations
@@ -32,17 +35,14 @@ from typing import Any
 import django.dispatch
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.utils.decorators import method_decorator
-from django.views import View
-from django.views.decorators.csrf import csrf_exempt
-from mailkube import SignatureVerificationError, verify
+
+from ._webhook import InvalidWebhookError, MailkubeChallengeMixin, read_event
 
 #: Sent once per verified webhook, with the parsed ``event`` (a ``WebhookEvent``).
 webhook_received = django.dispatch.Signal()
 
 
-@method_decorator(csrf_exempt, name="dispatch")
-class WebhookView(View):
+class WebhookView(MailkubeChallengeMixin):
     """Verify an inbound webhook and dispatch :data:`webhook_received`.
 
     The signing secret comes from the ``MAILKUBE_WEBHOOK_SECRET`` setting.
@@ -58,25 +58,16 @@ class WebhookView(View):
 
         Returns:
             ``200`` once the event has been dispatched, ``400`` if verification failed or
-            the body is not a readable event.
+            the body is not a readable event, ``500`` if no secret is configured.
         """
         secret = getattr(settings, "MAILKUBE_WEBHOOK_SECRET", None)
         if not secret:
             return JsonResponse({"detail": "Webhook secret is not configured."}, status=500)
 
         try:
-            # Verify against request.body, the raw received bytes. Parsing and
-            # re-serializing would change them and the signature would not match.
-            event = verify(request.body, request.headers, secret)
-        except SignatureVerificationError as exc:
+            event = read_event(request, secret)
+        except InvalidWebhookError as exc:
             return JsonResponse({"detail": str(exc)}, status=400)
-        except ValueError:
-            # pydantic's ValidationError is a ValueError, so this catches a signed body the
-            # SDK cannot read without importing pydantic here. The event models are lenient
-            # by design, so reaching this means the payload really is malformed: 400,
-            # because the request is what is wrong. The detail is fixed rather than the
-            # exception text, which describes the SDK's internals.
-            return JsonResponse({"detail": "Malformed webhook payload."}, status=400)
 
         webhook_received.send(sender=self.__class__, event=event)
         return JsonResponse({"detail": "ok"})
