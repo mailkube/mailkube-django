@@ -168,10 +168,30 @@ def test_a_missing_api_key_is_swallowed_when_fail_silently(settings, monkeypatch
     assert backend.send_messages([plain()]) == 0
 
 
-def test_the_standalone_backend_never_imports_anymail():
-    """The zero-extra-dependency promise, asserted rather than trusted."""
+def _zero_extra_modules() -> list[str]:
+    """Every module of the package except the ``anymail_*`` ones, which exist to import it."""
+    import pkgutil  # noqa: PLC0415
+
+    import mailkube_django  # noqa: PLC0415
+
+    names = [info.name for info in pkgutil.iter_modules(mailkube_django.__path__)]
+    return [f"mailkube_django.{name}" for name in sorted(names) if not name.startswith("anymail_")]
+
+
+@pytest.mark.parametrize("module", _zero_extra_modules())
+def test_no_module_outside_anymail_star_imports_anymail(module):
+    """The zero-extra-dependency promise, asserted rather than trusted, for every module.
+
+    Enumerated rather than listed, so a new module is held to the promise the day it lands.
+    """
     import subprocess  # noqa: PLC0415
     import sys  # noqa: PLC0415
 
-    code = "import sys; import mailkube_django.backends; sys.exit(1 if 'anymail' in sys.modules else 0)"
+    code = f"import sys; import {module}; sys.exit(1 if 'anymail' in sys.modules else 0)"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_the_zero_extra_module_list_covers_the_shared_webhook_step():
+    assert {"mailkube_django.backends", "mailkube_django.webhooks", "mailkube_django._webhook"} <= set(
+        _zero_extra_modules()
+    )

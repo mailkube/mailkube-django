@@ -9,15 +9,33 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import httpx
-from mailkube import Mailkube
+from mailkube import Mailkube, sign
 
 from mailkube_django import _lifecycle
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
 ACCEPTED = {"id": "abc123", "message_id": "<abc123@msg.example.com>"}
+
+#: The webhook signing secret ``tests/settings.py`` configures.
+SECRET = "whsec_test"
+
+
+def signed(body: bytes, webhook_id: str = "wh_1", secret: str = SECRET) -> dict[str, str]:
+    """Signature headers for ``body``, in the ``HTTP_*`` form Django's test client takes.
+
+    Signed with the SDK's own ``sign``, the mirror of the verifier both views call.
+    Recomputing the HMAC here would agree with this file's author rather than with the SDK.
+    """
+    stamp = datetime.now(UTC).isoformat()
+    return {
+        "HTTP_X_WEBHOOK_ID": webhook_id,
+        "HTTP_X_WEBHOOK_TS": stamp,
+        "HTTP_X_WEBHOOK_SIG": sign(webhook_id, stamp, body, secret),
+    }
 
 
 def ok_handler(request: httpx.Request) -> httpx.Response:

@@ -1,22 +1,20 @@
 """The webhook view: verification and parsing are delegated to the SDK, dispatch is Django's.
 
-Deliveries are signed with the SDK's own ``sign``, the mirror of the verifier the view
-calls. Recomputing the HMAC here from the signature scheme would agree with this file's
-author rather than with the SDK, and the two would drift silently.
+Deliveries are signed with the SDK's own ``sign`` (see ``conftest.signed``), the mirror of the
+verifier the view calls.
 """
 
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 
 import pytest
 from django.test import Client, override_settings
-from mailkube import EmailSentEvent, UnknownEvent, sign
+from mailkube import EmailSentEvent, UnknownEvent
 
-from mailkube_django.webhooks import webhook_received
+from conftest import signed
+from mailkube_django.webhooks import WebhookView, webhook_received
 
-SECRET = "whsec_test"
 EVENT = {
     "type": "email.sent",
     "created_at": "2026-08-19T10:00:00Z",
@@ -30,15 +28,6 @@ EVENT = {
         "sent": {"recipient": "rcpt@example.com", "timestamp": "2026-08-19T10:00:01Z"},
     },
 }
-
-
-def signed(body: bytes) -> dict[str, str]:
-    stamp = datetime.now(UTC).isoformat()
-    return {
-        "HTTP_X_WEBHOOK_ID": "wh_1",
-        "HTTP_X_WEBHOOK_TS": stamp,
-        "HTTP_X_WEBHOOK_SIG": sign("wh_1", stamp, body, SECRET),
-    }
 
 
 def post(payload: dict, headers: dict[str, str] | None = None):
@@ -108,9 +97,67 @@ def test_missing_signature_headers_are_rejected(received):
     assert received == []
 
 
+def test_a_delivery_needs_no_csrf_token(received):
+    body = json.dumps(EVENT).encode()
+    client = Client(enforce_csrf_checks=True)
+
+    assert client.post("/webhooks/", data=body, content_type="application/json", **signed(body)).status_code == 200
+
+
 @override_settings(MAILKUBE_WEBHOOK_SECRET=None)
 def test_an_unconfigured_secret_fails_loudly_rather_than_accepting_anything(received):
     response = post(EVENT)
 
     assert response.status_code == 500
     assert received == []
+
+
+# --- The registration handshake ---------------------------------------------------------------
+#
+# Mailkube keeps an endpoint URL only after GET <url>?hub.mode=subscribe&hub.challenge=<token>
+# answers 200 with the token as the body. The rule is the one the docs published for the
+# subclass workaround: mode "subscribe" and a challenge of 1 to 256 characters.
+
+
+def handshake(query: dict[str, str]):
+    return Client().get("/webhooks/", query)
+
+
+@override_settings(MAILKUBE_WEBHOOK_SECRET=None)
+def test_the_handshake_echoes_the_challenge_even_before_a_secret_is_configured():
+    # Mailkube reveals the signing secret only after registration succeeds, so the probe
+    # cannot depend on it.
+    response = handshake({"hub.mode": "subscribe", "hub.challenge": "a1b2c3"})
+
+    assert response.status_code == 200
+    assert response["Content-Type"].startswith("text/plain")
+    assert response.content == b"a1b2c3"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {},
+        {"hub.mode": "unsubscribe", "hub.challenge": "a1b2c3"},
+        {"hub.mode": "subscribe"},
+        {"hub.mode": "subscribe", "hub.challenge": ""},
+        {"hub.mode": "subscribe", "hub.challenge": "x" * 257},
+    ],
+)
+def test_anything_but_a_well_formed_handshake_is_refused(query):
+    response = handshake(query)
+
+    assert response.status_code == 400
+    assert response.content == b"bad handshake"
+
+
+def test_a_challenge_of_exactly_256_characters_is_echoed():
+    challenge = "x" * 256
+
+    assert handshake({"hub.mode": "subscribe", "hub.challenge": challenge}).content == challenge.encode()
+
+
+def test_the_view_is_exempt_from_login_required_middleware():
+    # Under Django's LoginRequiredMiddleware a view without this marker redirects to the login
+    # page, and Mailkube follows no redirect: neither the probe nor any delivery would land.
+    assert WebhookView.as_view().login_required is False
